@@ -1,0 +1,43 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+*.cache
+*.dll
+*.exe
+*.pdb
+*.log
+
+# Visual Studio
+.vs/
+*.sln.docstates
+
+# Build results
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Bb]in/
+[Oo]bj/
+
+# Sensitive files - DO NOT COMMIT
+appsettings.Development.json
+appsettings.Production.json
+*.secrets.json
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Database
+*.mdf
+*.ldf
+*.ndf
+
+# Others
+*.swp
+*~
+.DS_Store
+Thumbs.db
