@@ -13,7 +13,19 @@ var builder = WebApplication.CreateBuilder(args);
 // Initialize JwtHelper with configuration
 JwtHelper.Initialize(builder.Configuration);
 
-builder.Services.AddCors();
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("CorsPolicy", policy =>
+    {
+        policy
+            .WithOrigins(
+                "http://localhost:3000",
+                "https://mukesh-tasktracker-app-e2cvbgesawe8a3a4.centralindia-01.azurewebsites.net"
+            )
+            .AllowAnyHeader()
+            .AllowAnyMethod();
+    });
+});
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 .AddJwtBearer(opt =>
@@ -32,7 +44,7 @@ builder.Services.AddAuthorization();
 var app = builder.Build();
 
 // ================= MIDDLEWARE =================
-app.UseCors(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod());
+app.UseCors("CorsPolicy");
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseAuthentication();
