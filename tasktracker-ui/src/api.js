@@ -1,4 +1,8 @@
-const API_BASE = process.env.REACT_APP_API_BASE_URL || 'http://localhost:5228';
+const API_BASE =
+  window.location.hostname === 'localhost'
+    ? 'http://localhost:8080'
+    : '';
+
 
 async function request(path, { method = 'GET', token, body } = {}) {
   let res;
