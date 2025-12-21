@@ -33,6 +33,8 @@ var app = builder.Build();
 
 // ================= MIDDLEWARE =================
 app.UseCors(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod());
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -307,5 +309,7 @@ app.MapPost("/tasks/sync", [Authorize] async (HttpContext ctx, List<CreateTaskDt
 
     return Results.Ok();
 });
+
+app.MapFallbackToFile("/index.html");
 
 app.Run();

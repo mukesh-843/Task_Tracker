@@ -7,6 +7,7 @@ import TaskList from './components/TaskList.jsx';
 
 const AUTH_TOKEN_KEY = 'tasktracker_token';
 const LOCAL_USER_CACHE_KEY = 'tasktracker_user_tasks_cache';
+const GUEST_TASKS_KEY = 'tasktracker_guest_tasks';
 const ORDER_KEY_BASE = 'tasktracker_order';
 const THEME_KEY = 'tasktracker_theme';
 const BRAND_NAME = 'Everyday';
@@ -19,7 +20,7 @@ export default function App() {
   const [tasks, setTasks] = useState([]);
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [backendHealthy, setBackendHealthy] = useState(true);
-  const [guestTasks, setGuestTasks] = useState([]); // ephemeral while not logged in
+  const [guestTasks, setGuestTasks] = useState(() => loadGuestTasks()); // load from localStorage
   const [order, setOrder] = useState(() => loadOrder(!!localStorage.getItem(AUTH_TOKEN_KEY)));
   const [authLoading, setAuthLoading] = useState(false);
   const [taskLoading, setTaskLoading] = useState(false);
@@ -67,6 +68,10 @@ export default function App() {
   useEffect(() => {
     if (token) saveCachedUserTasks(tasks);
   }, [token, tasks]);
+
+  useEffect(() => {
+    if (!token) saveGuestTasks(guestTasks);
+  }, [token, guestTasks]);
 
   useEffect(() => {
     document.title = `${BRAND_NAME} Tasks`;
@@ -480,6 +485,7 @@ export default function App() {
       const payload = guestTasks.map((t) => ({ title: t.title }));
       await api.syncTasks(token, payload);
       setGuestTasks([]);
+      clearGuestTasks();
       await refreshUserAndTasks();
     } catch (err) {
       setError(err.message);
@@ -490,6 +496,7 @@ export default function App() {
 
   const discardGuestTasks = () => {
     setGuestTasks([]);
+    clearGuestTasks();
     setShowSyncPrompt(false);
   };
 
@@ -760,7 +767,7 @@ export default function App() {
 
       {!token && (
         <div className="alert" style={{ marginBottom: '12px' }}>
-          <strong>Heads up:</strong> you’re in guest mode. Tasks stay local and may disappear on refresh—log in to keep them safe.
+          <strong>Heads up:</strong> you're in guest mode. Tasks are saved locally on this device—log in to sync across devices and keep them safe in the cloud.
         </div>
       )}
 
@@ -901,4 +908,30 @@ function computeStreakDays(days) {
     cursor.setDate(cursor.getDate() - 1);
   }
   return streak;
+}
+
+function loadGuestTasks() {
+  try {
+    const raw = localStorage.getItem(GUEST_TASKS_KEY);
+    if (!raw) return [];
+    return JSON.parse(raw);
+  } catch {
+    return [];
+  }
+}
+
+function saveGuestTasks(tasks) {
+  try {
+    localStorage.setItem(GUEST_TASKS_KEY, JSON.stringify(tasks));
+  } catch {
+    // localStorage quota exceeded or disabled
+  }
+}
+
+function clearGuestTasks() {
+  try {
+    localStorage.removeItem(GUEST_TASKS_KEY);
+  } catch {
+    // ignore
+  }
 }
