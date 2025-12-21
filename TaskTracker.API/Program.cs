@@ -312,4 +312,6 @@ app.MapPost("/tasks/sync", [Authorize] async (HttpContext ctx, List<CreateTaskDt
 
 app.MapFallbackToFile("/index.html");
 
+app.Urls.Add("http://0.0.0.0:8080");
+
 app.Run();
