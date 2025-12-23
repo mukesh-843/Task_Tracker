@@ -12,6 +12,8 @@ const ORDER_KEY_BASE = 'tasktracker_order';
 const THEME_KEY = 'tasktracker_theme';
 const BRAND_NAME = 'Everyday';
 const STREAK_KEY = 'tasktracker_streak_days';
+const NOTIFY_ENABLED_KEY = 'tasktracker_notify_enabled';
+const NOTIFIED_MAP_KEY = 'tasktracker_notified_map';
 const DUE_SOON_HOURS = 24;
 
 export default function App() {
@@ -37,8 +39,11 @@ export default function App() {
   const [showAuthPanel, setShowAuthPanel] = useState(false);
   const [now, setNow] = useState(new Date());
   const [streakDates, setStreakDates] = useState(() => loadStreakDates());
+  const [notificationsEnabled, setNotificationsEnabled] = useState(() => loadNotifyEnabled());
+  const [notificationPermission, setNotificationPermission] = useState(() => (typeof Notification !== 'undefined' ? Notification.permission : 'default'));
   const refreshTimer = useRef(null);
   const audioCtxRef = useRef(null);
+  const notificationTimer = useRef(null);
 
   const persistOrder = (next) => {
     const key = getOrderKey(!!token);
@@ -76,6 +81,12 @@ export default function App() {
   useEffect(() => {
     document.title = `${BRAND_NAME} Tasks`;
   }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(''), 4000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
@@ -118,6 +129,26 @@ export default function App() {
 
   const baseTasks = token ? tasks : guestTasks;
   const currentOrder = order;
+
+  useEffect(() => {
+    if (!notificationsEnabled) return;
+    if (typeof Notification === 'undefined') return;
+    if (Notification.permission !== 'granted') return;
+
+    const tick = () => {
+      try {
+        notifyUpcomingTasks(baseTasks, now);
+      } catch (e) {
+        // swallow notification errors to avoid breaking the UI
+      }
+    };
+
+    tick();
+    notificationTimer.current = setInterval(tick, 60000);
+    return () => {
+      if (notificationTimer.current) clearInterval(notificationTimer.current);
+    };
+  }, [notificationsEnabled, baseTasks, now]);
 
   const filteredTasks = useMemo(() => {
     const today = new Date();
@@ -372,9 +403,22 @@ export default function App() {
           setError('Offline — changes not saved. Reconnect to update tasks.');
           return;
         }
-        await api.toggleTask(token, id);
-        if (!wasCompleted) markStreakForToday(setStreakDates);
-        await refreshUserAndTasks(search);
+
+        const previous = tasks;
+        // Optimistic toggle for snappier UX while waiting for the server.
+        setTasks((prev) =>
+          prev.map((t) => (t.id === id ? { ...t, isCompleted: !t.isCompleted, completedAt: t.isCompleted ? null : new Date().toISOString() } : t))
+        );
+
+        try {
+          await api.toggleTask(token, id);
+          if (!wasCompleted) markStreakForToday(setStreakDates);
+          await refreshUserAndTasks(search);
+        } catch (err) {
+          // Roll back if the server call fails.
+          setTasks(previous);
+          throw err;
+        }
       } else {
         const updated = guestTasks.map((t) =>
           t.id === id ? { ...t, isCompleted: !t.isCompleted, completedAt: t.isCompleted ? null : new Date().toISOString() } : t
@@ -394,8 +438,15 @@ export default function App() {
           setError('Offline — cannot delete while disconnected.');
           return;
         }
-        await api.deleteTask(token, id);
+        const previous = tasks;
         setTasks((prev) => prev.filter((t) => t.id !== id));
+        try {
+          await api.deleteTask(token, id);
+        } catch (err) {
+          // Restore list on failure.
+          setTasks(previous);
+          throw err;
+        }
       } else {
         const updated = guestTasks.filter((t) => t.id !== id);
         setGuestTasks(updated);
@@ -482,7 +533,14 @@ export default function App() {
         setShowSyncPrompt(false);
         return;
       }
-      const payload = guestTasks.map((t) => ({ title: t.title }));
+      const payload = guestTasks.map((t) => ({
+        title: t.title,
+        category: t.category || null,
+        priority: t.priority || null,
+        dueDate: t.dueDate || null,
+        notes: t.notes || null,
+        recurrencePattern: t.recurrencePattern || 'none'
+      }));
       await api.syncTasks(token, payload);
       setGuestTasks([]);
       clearGuestTasks();
@@ -504,6 +562,40 @@ export default function App() {
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
+  const handleNotificationToggle = async () => {
+    if (typeof Notification === 'undefined') {
+      setError('Notifications are not supported in this browser.');
+      return;
+    }
+    if (notificationPermission === 'denied') {
+      setError('Notifications are blocked in your browser settings. Enable them to proceed.');
+      return;
+    }
+    if (Notification.permission !== 'granted') {
+      try {
+        const res = await Notification.requestPermission();
+        setNotificationPermission(res);
+        if (res !== 'granted') {
+          setError('Notifications stay off because permission was not granted.');
+          setNotificationsEnabled(false);
+          saveNotifyEnabled(false);
+          return;
+        }
+      } catch (e) {
+        setError('Unable to request notification permission.');
+        return;
+      }
+    }
+    setError('');
+    setNotice('');
+    setNotificationsEnabled((prev) => {
+      const next = !prev;
+      saveNotifyEnabled(next);
+      setNotice(next ? 'Notifications enabled for upcoming tasks.' : 'Notifications turned off.');
+      return next;
+    });
   };
 
   const renderAuth = () => (
@@ -665,7 +757,22 @@ export default function App() {
           </div>
           <div className="nav-right">
             <span className="pill ghost greet-chip">{greeting}, {displayName}</span>
-            <span className="pill ghost time-pill" aria-live="polite" aria-atomic="true">{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+            <button
+              className="ghost icon-ghost"
+              onClick={handleNotificationToggle}
+              aria-pressed={notificationsEnabled}
+              title={notificationPermission === 'denied' ? 'Notifications blocked in browser settings' : 'Task reminders'}
+              data-state={notificationPermission === 'denied' ? 'blocked' : notificationsEnabled ? 'on' : 'off'}
+            >
+              <span aria-hidden="true">🔔</span>
+              <span className="visually-hidden">
+                {notificationPermission === 'denied'
+                  ? 'Notifications blocked'
+                  : notificationsEnabled
+                    ? 'Notifications on'
+                    : 'Enable notifications'}
+              </span>
+            </button>
             <button className="ghost" onClick={toggleTheme}>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</button>
             {!token && (
               <button className="primary" style={{ width: 'auto' }} onClick={() => setShowAuthPanel((v) => !v)}>
@@ -757,10 +864,14 @@ export default function App() {
         </div>
       )}
 
-      {error && <div className="alert">{error}</div>}
+      {error && (
+        <div className="alert" role="alert" aria-live="assertive">
+          {error}
+        </div>
+      )}
 
       {notice && (
-        <div className="info-alert" style={{ marginBottom: '12px' }}>
+        <div className="info-alert" role="status" aria-live="polite" style={{ marginBottom: '12px' }}>
           {notice}
         </div>
       )}
@@ -772,7 +883,7 @@ export default function App() {
       )}
 
       {!backendHealthy || !isOnline ? (
-        <div className="alert" style={{ marginBottom: '12px' }}>
+        <div className="alert" role="status" aria-live="polite" style={{ marginBottom: '12px' }}>
           Offline or server unreachable. Showing cached data. Reconnect and hit “Refresh now” to sync changes.
         </div>
       ) : null}
@@ -797,6 +908,22 @@ export default function App() {
 
 function getOrderKey(hasToken) {
   return `${ORDER_KEY_BASE}_${hasToken ? 'user' : 'guest'}`;
+}
+
+function loadNotifyEnabled() {
+  try {
+    return localStorage.getItem(NOTIFY_ENABLED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveNotifyEnabled(enabled) {
+  try {
+    localStorage.setItem(NOTIFY_ENABLED_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
 }
 
 function loadOrder(hasToken) {
@@ -892,6 +1019,57 @@ function ensureAudioContext(audioCtxRef) {
 
 function formatDayString(date) {
   return date.toISOString().slice(0, 10);
+}
+
+function getNotifiedMap() {
+  try {
+    const raw = localStorage.getItem(NOTIFIED_MAP_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveNotifiedMap(map) {
+  try {
+    localStorage.setItem(NOTIFIED_MAP_KEY, JSON.stringify(map));
+  } catch {
+    // ignore quota issues
+  }
+}
+
+function notifyUpcomingTasks(tasks, now) {
+  if (typeof Notification === 'undefined') return;
+  if (Notification.permission !== 'granted') return;
+
+  const map = getNotifiedMap();
+  const nowMs = now.getTime();
+  const horizon = nowMs + 60 * 60 * 1000; // next 60 minutes
+
+  const relevant = tasks
+    .filter((t) => !t.isCompleted && t.dueDate)
+    .map((t) => ({ ...t, due: new Date(t.dueDate) }))
+    .filter((t) => Number.isFinite(t.due.getTime()))
+    .filter((t) => t.due.getTime() >= nowMs && t.due.getTime() <= horizon)
+    .slice(0, 5);
+
+  if (!relevant.length) return;
+
+  const updated = { ...map };
+  for (const task of relevant) {
+    const key = `${task.id}_${task.due.toISOString()}`;
+    if (updated[key]) continue; // already notified for this due slot
+    const minutes = Math.round((task.due.getTime() - nowMs) / 60000);
+    const body = minutes <= 1 ? 'Due now' : `Due in ${minutes} minute${minutes === 1 ? '' : 's'}`;
+    new Notification(task.title || 'Task due', {
+      body,
+      tag: key,
+      silent: true
+    });
+    updated[key] = true;
+  }
+
+  saveNotifiedMap(updated);
 }
 
 function markStreakForToday(setter) {

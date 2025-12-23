@@ -312,10 +312,32 @@ app.MapPost("/tasks/sync", [Authorize] async (HttpContext ctx, List<CreateTaskDt
         if (string.IsNullOrWhiteSpace(t.Title))
             continue; // Skip invalid tasks
 
+        DateTime? nextRecurrence = null;
+        if (!string.IsNullOrEmpty(t.RecurrencePattern) && t.RecurrencePattern != "none" && t.DueDate.HasValue)
+        {
+            nextRecurrence = t.RecurrencePattern switch
+            {
+                "daily" => t.DueDate.Value.AddDays(1),
+                "weekly" => t.DueDate.Value.AddDays(7),
+                "monthly" => t.DueDate.Value.AddMonths(1),
+                _ => null
+            };
+        }
+
         var cmd = new SqlCommand(
-            "INSERT INTO Tasks (Title, UserId) VALUES (@t,@u)", conn);
+            @"INSERT INTO Tasks (Title, UserId, Category, Priority, DueDate, Notes, RecurrencePattern, NextRecurrence, CreatedAt)
+              VALUES (@t, @u, @c, @p, @d, @n, @r, @nr, GETDATE())",
+            conn);
+
         cmd.Parameters.AddWithValue("@t", t.Title);
         cmd.Parameters.AddWithValue("@u", uid);
+        cmd.Parameters.AddWithValue("@c", (object?)t.Category ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@p", (object?)t.Priority ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@d", (object?)t.DueDate ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@n", (object?)t.Notes ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@r", (object?)t.RecurrencePattern ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@nr", (object?)nextRecurrence ?? DBNull.Value);
+
         await cmd.ExecuteNonQueryAsync();
     }
 
