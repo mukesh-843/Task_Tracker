@@ -2,6 +2,7 @@
   "files": {
     "main.css": "/static/css/main.c2dbe66c.css",
     "main.js": "/static/js/main.037dc41c.js",
+    "service-worker.js": "/service-worker.js",
     "index.html": "/index.html",
     "main.c2dbe66c.css.map": "/static/css/main.c2dbe66c.css.map",
     "main.037dc41c.js.map": "/static/js/main.037dc41c.js.map"
